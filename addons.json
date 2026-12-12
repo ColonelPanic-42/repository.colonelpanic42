@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "addons": [
+    {
+      "repo": "ColonelPanic-42/plugin.video.youtube"
+    }
+  ]
+}

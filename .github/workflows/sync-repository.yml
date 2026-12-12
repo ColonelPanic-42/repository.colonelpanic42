@@ -1,0 +1,48 @@
+name: Sync Add-on Repository
+
+on:
+  schedule:
+    # Run after the YouTube upstream-release sync's hourly poll. GitHub schedules are best-effort.
+    - cron: '43 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kodi-repository-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Synchronize release zips and index
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/sync_repository.py
+
+      - name: Commit and publish repository changes
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add addons.xml addons.xml.md5 zips
+          if git diff --cached --quiet; then
+            echo 'Repository is already up to date.'
+            exit 0
+          fi
+          git commit -m 'Sync add-on repository'
+          git pull --rebase origin master
+          git push origin HEAD:master

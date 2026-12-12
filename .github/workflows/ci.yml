@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check scripts tests
+
+      - name: Test
+        run: pytest -q
+
+      - name: Validate repository add-on
+        run: kodi-addon-checker --branch nexus repository.colonelpanic42
+
+      - name: Validate generated repository files
+        run: |
+          python scripts/sync_repository.py --local-only
+          if [ -n "$(git status --porcelain)" ]; then
+            echo 'Generated repository files are not committed or reproducible:'
+            git status --short
+            git diff -- addons.xml addons.xml.md5 || true
+            exit 1
+          fi
