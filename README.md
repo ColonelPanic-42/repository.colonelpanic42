@@ -10,9 +10,11 @@ Kodi checks `addons.xml` and `addons.xml.md5` from this repository and offers ad
 
 ## Automated updates
 
-The hourly **Sync Add-on Repository** workflow reads the add-on registry in `addons.json`, downloads the newest non-draft release zip from each registered GitHub repository, validates that the zip contains one top-level directory exactly matching its add-on ID, stores it using the canonical `<addon-id>-<version>.zip` name, regenerates the repository index, and commits any changes.
+The hourly **Sync Add-on Repository** workflow reads the add-on registry in `addons.json`, downloads the newest non-draft release zips from each registered GitHub repository, validates that each zip contains one top-level directory exactly matching its add-on ID, stores packages using the canonical `<addon-id>-<version>.zip` name, regenerates the repository index, and commits any changes.
 
-To add another add-on, add its `owner/repository` to `addons.json`. Its GitHub releases must contain a Kodi-compatible zip asset. Versions are immutable here: reusing a version with different zip bytes is rejected, so upstream fixes must publish a new version.
+Multi-platform binary releases use one zip per platform. The sync infers Kodi's platform tag from each asset filename, stores it in an official-style `<addon-id>+<platform>` directory, and writes separate platform-filtered entries with explicit `<path>` metadata in `addons.xml`. This currently supports `inputstream.sabr`'s Android, Linux, macOS, and Windows assets.
+
+To add another add-on, add its `owner/repository` to `addons.json`. Its GitHub releases must contain Kodi-compatible zip assets. Versions are immutable here: reusing a version with different zip bytes is rejected, so upstream fixes must publish a new version.
 
 ## Validation
 
