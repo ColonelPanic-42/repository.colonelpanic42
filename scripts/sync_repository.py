@@ -10,6 +10,7 @@ publishing the same add-on version with different bytes is rejected.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -22,10 +23,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import total_ordering
 from pathlib import Path, PurePosixPath
 from typing import Protocol, final
-
-from packaging.version import InvalidVersion, Version
 
 FIXED_ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 REGISTRY_VERSION = 1
@@ -42,6 +42,11 @@ KODI_PLATFORM_TAGS = frozenset({
     'wasm',
     'osx', 'osx64', 'osx-x86_64', 'osxarm64', 'osx-arm64',
 })
+ARMV8A32_FALLBACK_SUFFIX = '~armv8a32'
+VALID_ADDON_VERSION_CHARACTERS = frozenset(
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.+_@~'
+)
+
 ASSET_PLATFORM_ALIASES = {
     'android-arm64-v8a': 'android-aarch64',
     'android-armeabi-v7a': 'android-armv7',
@@ -180,13 +185,103 @@ class GitHubReleaseClient:
             temporary.unlink(missing_ok=True)
 
 
-def version_key(version: str) -> Version:
-    # Kodi versions commonly use '~' before alpha/beta suffixes. Python's version parser treats the
-    # equivalent dotted form as a pre-release, so normalizing preserves the intended ordering.
-    try:
-        return Version(version.replace('~', '.'))
-    except InvalidVersion as exc:
-        raise RepositorySyncError(f'add-on version is not comparable: {version}') from exc
+def _is_version_digit(character: str) -> bool:
+    return character.isascii() and character.isdigit()
+
+
+def _compare_version_component(left: str, right: str) -> int:
+    # Kodi uses Debian-style version ordering, where '~' sorts before every other character.
+    left_index = 0
+    right_index = 0
+    while left_index < len(left) and right_index < len(right):
+        while (left_index < len(left) and right_index < len(right)
+               and not _is_version_digit(left[left_index])
+               and not _is_version_digit(right[right_index])):
+            left_char = left[left_index]
+            right_char = right[right_index]
+            if left_char != right_char:
+                if left_char == '~':
+                    return -1
+                if right_char == '~':
+                    return 1
+                return -1 if left_char < right_char else 1
+            left_index += 1
+            right_index += 1
+
+        if (left_index < len(left) and right_index < len(right)
+                and (not _is_version_digit(left[left_index])
+                     or not _is_version_digit(right[right_index]))):
+            if left[left_index] == '~':
+                return -1
+            if right[right_index] == '~':
+                return 1
+            return -1 if _is_version_digit(left[left_index]) else 1
+
+        left_start = left_index
+        right_start = right_index
+        while left_index < len(left) and _is_version_digit(left[left_index]):
+            left_index += 1
+        while right_index < len(right) and _is_version_digit(right[right_index]):
+            right_index += 1
+        left_number = int(left[left_start:left_index] or '0')
+        right_number = int(right[right_start:right_index] or '0')
+        if left_number != right_number:
+            return -1 if left_number < right_number else 1
+
+    left_remaining = left[left_index:]
+    right_remaining = right[right_index:]
+    if not left_remaining and not right_remaining:
+        return 0
+    if left_remaining:
+        return -1 if left_remaining.startswith('~') else 1
+    return 1 if right_remaining.startswith('~') else -1
+
+
+@total_ordering
+@final
+@dataclass(frozen=True, slots=True, eq=False)
+class KodiVersion:
+    epoch: int
+    upstream: str
+    revision: str
+
+    def _compare(self, other: KodiVersion) -> int:
+        if self.epoch != other.epoch:
+            return -1 if self.epoch < other.epoch else 1
+        result = _compare_version_component(self.upstream, other.upstream)
+        if result:
+            return result
+        return _compare_version_component(self.revision, other.revision)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, KodiVersion):
+            return NotImplemented
+        return self._compare(other) == 0
+
+    def __lt__(self, other: KodiVersion) -> bool:
+        if not isinstance(other, KodiVersion):
+            return NotImplemented
+        return self._compare(other) < 0
+
+
+def version_key(version: str) -> KodiVersion:
+    lowered = version.lower()
+    epoch = 0
+    upstream = lowered
+    if ':' in upstream:
+        epoch_text, upstream = upstream.split(':', 1)
+        if not epoch_text.isdigit():
+            raise RepositorySyncError(f'add-on version is not comparable: {version}')
+        epoch = int(epoch_text)
+
+    revision = ''
+    if '-' in upstream:
+        upstream, revision = upstream.split('-', 1)
+    if (not upstream
+            or any(character not in VALID_ADDON_VERSION_CHARACTERS for character in upstream)
+            or any(character not in VALID_ADDON_VERSION_CHARACTERS for character in revision)):
+        raise RepositorySyncError(f'add-on version is not comparable: {version}')
+    return KodiVersion(epoch=epoch, upstream=upstream, revision=revision)
 
 
 def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
@@ -331,6 +426,45 @@ def select_asset_platform(asset_name: str, inferred: str, metadata: AddonMetadat
     raise RepositorySyncError(
         f'release asset {asset_name} platform {inferred} conflicts with addon.xml platform {declared}'
     )
+
+
+def _linux_armv8_fallback_metadata(metadata: AddonMetadata) -> AddonMetadata:
+    root = ET.fromstring(metadata.addon_xml)
+    version = f'{metadata.version}{ARMV8A32_FALLBACK_SUFFIX}'
+    root.set('version', version)
+    addon_xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding='unicode') + '\n'
+    return AddonMetadata(addon_id=metadata.addon_id, version=version, addon_xml=addon_xml)
+
+
+def create_linux_armv8_fallback(package: DownloadedPackage) -> DownloadedPackage | None:
+    # A 32-bit ARMv8 Linux userland is backward-compatible with ARMv7 binaries, but Kodi 20/21
+    # does not assign it an architecture-specific platform tag. It therefore only matches "linux".
+    # The derived lower version makes exact architecture entries win wherever Kodi supports them.
+    if package.platform != 'linux-armv7' or 'linux' not in metadata_platforms(package.metadata):
+        return None
+
+    metadata = _linux_armv8_fallback_metadata(package.metadata)
+    target = package.path.with_name(f'{package.path.stem}-armv8a32{package.path.suffix}')
+    addon_xml_name = f'{metadata.addon_id}/addon.xml'
+    with zipfile.ZipFile(package.path) as source_archive, zipfile.ZipFile(target, 'w') as target_archive:
+        for source_info in source_archive.infolist():
+            contents = source_archive.read(source_info)
+            if source_info.filename == addon_xml_name:
+                contents = metadata.addon_xml.encode('utf-8')
+            target_info = copy.copy(source_info)
+            target_archive.writestr(target_info, contents)
+
+    return DownloadedPackage(path=target, metadata=inspect_addon_zip(target), platform='linux')
+
+
+def add_linux_armv8_fallbacks(packages: tuple[DownloadedPackage, ...]) -> tuple[DownloadedPackage, ...]:
+    result = []
+    for package in packages:
+        result.append(package)
+        fallback = create_linux_armv8_fallback(package)
+        if fallback is not None:
+            result.append(fallback)
+    return tuple(result)
 
 
 def _asset_platform(asset_name: str, metadata: AddonMetadata) -> str | None:
@@ -599,7 +733,8 @@ def sync_repository(config_path: Path,
         with tempfile.TemporaryDirectory() as temporary:
             download_dir = Path(temporary)
             for source in load_registry(config_path):
-                for package in download_latest_addons(client, source, download_dir):
+                for package in add_linux_armv8_fallbacks(
+                        download_latest_addons(client, source, download_dir)):
                     messages.append(copy_immutable_package(package.path,
                                                            package.metadata,
                                                            zips_root,
