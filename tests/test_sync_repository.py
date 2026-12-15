@@ -25,11 +25,34 @@ def test_repository_addon_xml_uses_the_current_repository_dir_schema():
     assert repository.find('datadir').get('zip') == 'true'
 
 
-def addon_xml(addon_id='plugin.test', version='1.0.0', declaration=True):
+def test_generated_index_paths_exist_and_platform_directories_match():
+    root = ET.parse(ROOT / 'addons.xml').getroot()
+
+    entries = root.findall('addon')
+    assert entries
+    for entry in entries:
+        metadata = entry.find("extension[@point='xbmc.addon.metadata']")
+        path_text = metadata.findtext('path')
+        package_path = ROOT / 'zips' / path_text
+        assert package_path.is_file()
+        assert metadata.findtext('size') == str(package_path.stat().st_size)
+        if '+' in package_path.parent.name:
+            assert package_path.parent.name == f"{entry.get('id')}+{metadata.findtext('platform')}"
+
+    sabr_entries = root.findall("addon[@id='inputstream.sabr']")
+    sabr_platform_dirs = [path for path in (ROOT / 'zips').iterdir()
+                          if path.is_dir() and path.name.startswith('inputstream.sabr+')]
+    assert len(sabr_entries) == len(sabr_platform_dirs)
+    assert len({entry.find("extension[@point='xbmc.addon.metadata']").findtext('platform')
+                for entry in sabr_entries}) == len(sabr_entries)
+
+
+def addon_xml(addon_id='plugin.test', version='1.0.0', declaration=True, platform=None):
     prefix = '<?xml version="1.0" encoding="UTF-8"?>\n' if declaration else ''
+    platform_xml = f'<platform>{platform}</platform>' if platform else ''
     return (prefix +
             f'<addon id="{addon_id}" version="{version}" name="Test">\n'
-            '  <extension point="xbmc.addon.metadata"><summary>Test</summary></extension>\n'
+            f'  <extension point="xbmc.addon.metadata"><summary>Test</summary>{platform_xml}</extension>\n'
             '</addon>\n')
 
 
@@ -88,6 +111,7 @@ def test_inspect_addon_zip_rejects_symlinks(tmp_path):
     ('<addon/>', 'missing an id or version'),
     ('<addon id="other" version="1.0.0"/>', 'does not match'),
     ('<addon id="plugin.test" version="not a version!"/>', 'not comparable'),
+    ('<addon id="plugin.test" version="1.0.0"/>', 'no metadata extension'),
 ])
 def test_inspect_addon_zip_rejects_invalid_addon_xml(tmp_path, xml_text, match):
     zip_path = write_test_zip(tmp_path / 'release.zip', xml_text=xml_text)
@@ -179,30 +203,116 @@ def test_download_latest_addon_uses_newest_non_draft_release(tmp_path):
         release('old', '2026-01-01T00:00:00Z'),
     ], payloads)
 
-    path, metadata = sync.download_latest_addon(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
 
-    assert metadata.version == '1.2.0'
-    assert path.read_bytes() == payloads['https://example.test/new.zip']
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '1.2.0'
+    assert packages[0].platform is None
+    assert packages[0].path.read_bytes() == payloads['https://example.test/new.zip']
     assert client.downloaded == ['https://example.test/new.zip']
 
 
-def test_download_latest_addon_rejects_ambiguous_zip_assets(tmp_path):
+def test_download_latest_addons_rejects_ambiguous_zip_assets(tmp_path):
+    first = write_test_zip(tmp_path / 'first.zip')
+    second = write_test_zip(tmp_path / 'second.zip')
     client = FakeClient([
         release('new', '2026-01-02T00:00:00Z', [
             ('one.zip', 'https://example.test/one.zip'),
             ('two.zip', 'https://example.test/two.zip'),
         ])
-    ], {})
+    ], {'https://example.test/one.zip': first.read_bytes(),
+        'https://example.test/two.zip': second.read_bytes()})
 
     with pytest.raises(sync.RepositorySyncError, match='ambiguous zip assets'):
-        sync.download_latest_addon(client, sync.AddonSource('owner/repo'), tmp_path)
+        sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
 
 
 def test_download_latest_addon_reposes_releases_without_zip_assets(tmp_path):
     client = FakeClient([release('new', '2026-01-02T00:00:00Z')], {})
 
     with pytest.raises(sync.RepositorySyncError, match='no published releases with zip assets'):
-        sync.download_latest_addon(client, sync.AddonSource('owner/repo'), tmp_path)
+        sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path)
+
+
+def platform_zip(path, addon_id='inputstream.test', version='21.1.1', platform='linux'):
+    return write_test_zip(path,
+                          addon_id=addon_id,
+                          version=version,
+                          xml_text=addon_xml(addon_id, version, platform=platform))
+
+
+def test_download_latest_addons_accepts_platform_specific_assets_and_aliases(tmp_path):
+    linux = platform_zip(tmp_path / 'linux.zip', platform='linux')
+    macos = platform_zip(tmp_path / 'macos.zip', platform='osx-x86_64')
+    assets = [
+        ('inputstream.test-21.1.1-linux-armhf.zip', 'https://example.test/linux.zip'),
+        ('inputstream.test-21.1.1-macos.zip', 'https://example.test/macos.zip'),
+    ]
+    client = FakeClient([release('v21.1.1', '2026-01-02T00:00:00Z', assets)], {
+        'https://example.test/linux.zip': linux.read_bytes(),
+        'https://example.test/macos.zip': macos.read_bytes(),
+    })
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert [package.platform for package in packages] == ['linux-armv7', 'osx-x86_64']
+    assert all(package.metadata.version == '21.1.1' for package in packages)
+    assert len(client.downloaded) == 2
+
+
+def test_download_latest_addons_rejects_duplicate_aliased_platforms(tmp_path):
+    payload = platform_zip(tmp_path / 'windows.zip', platform='windows').read_bytes()
+    assets = [
+        ('inputstream.test-21.1.1-windows-x86.zip', 'https://example.test/alias.zip'),
+        ('inputstream.test-21.1.1-windows-i686.zip', 'https://example.test/direct.zip'),
+    ]
+    client = FakeClient([release('v21.1.1', '2026-01-02T00:00:00Z', assets)], {
+        'https://example.test/alias.zip': payload,
+        'https://example.test/direct.zip': payload,
+    })
+
+    with pytest.raises(sync.RepositorySyncError, match='duplicate platform'):
+        sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+
+def test_download_latest_addons_rejects_unknown_platform_suffix(tmp_path):
+    payload = platform_zip(tmp_path / 'linux.zip').read_bytes()
+    client = FakeClient([
+        release('v21.1.1', '2026-01-02T00:00:00Z', [
+            ('inputstream.test-21.1.1-notaplatform.zip', 'https://example.test/linux.zip')
+        ])
+    ], {'https://example.test/linux.zip': payload})
+
+    with pytest.raises(sync.RepositorySyncError, match='unknown Kodi platform suffix'):
+        sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+
+def test_select_asset_platform_rejects_specific_platform_conflicts(tmp_path):
+    payload = platform_zip(tmp_path / 'linux.zip', platform='linux-aarch64').read_bytes()
+    client = FakeClient([
+        release('v21.1.1', '2026-01-02T00:00:00Z', [
+            ('inputstream.test-21.1.1-linux-x86_64.zip', 'https://example.test/linux.zip')
+        ])
+    ], {'https://example.test/linux.zip': payload})
+
+    with pytest.raises(sync.RepositorySyncError, match='conflicts with addon.xml platform'):
+        sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+
+def test_download_latest_addons_rejects_mismatched_platform_metadata(tmp_path):
+    first = platform_zip(tmp_path / 'first.zip', version='21.1.1')
+    second = platform_zip(tmp_path / 'second.zip', version='21.1.2', platform='windows')
+    assets = [
+        ('inputstream.test-21.1.1-linux-x86_64.zip', 'https://example.test/first.zip'),
+        ('inputstream.test-21.1.2-windows-x86_64.zip', 'https://example.test/second.zip'),
+    ]
+    client = FakeClient([release('v21.1.2', '2026-01-02T00:00:00Z', assets)], {
+        'https://example.test/first.zip': first.read_bytes(),
+        'https://example.test/second.zip': second.read_bytes(),
+    })
+
+    with pytest.raises(sync.RepositorySyncError, match='mismatched metadata'):
+        sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
 
 
 def test_copy_immutable_package_uses_canonical_tilde_filename(tmp_path):
@@ -216,6 +326,17 @@ def test_copy_immutable_package_uses_canonical_tilde_filename(tmp_path):
     assert target.read_bytes() == source.read_bytes()
     assert (sync.copy_immutable_package(source, metadata, tmp_path / 'zips') ==
             'plugin.test 1.0~beta1 is already present')
+
+
+def test_copy_immutable_package_uses_platform_directory(tmp_path):
+    source = platform_zip(tmp_path / 'inputstream.test-21.1.1.zip')
+    metadata = sync.inspect_addon_zip(source)
+
+    message = sync.copy_immutable_package(source, metadata, tmp_path / 'zips', platform='linux-x86_64')
+
+    target = tmp_path / 'zips' / 'inputstream.test+linux-x86_64' / 'inputstream.test-21.1.1.zip'
+    assert message == 'added inputstream.test 21.1.1 (linux-x86_64)'
+    assert target.read_bytes() == source.read_bytes()
 
 
 def test_copy_immutable_package_rejects_replacing_a_version(tmp_path):
@@ -257,7 +378,11 @@ def test_scan_packages_selects_highest_comparable_version(tmp_path):
 
     packages = sync.scan_packages(tmp_path / 'zips')
 
-    assert packages['plugin.test'].version == '8.0.0'
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '8.0.0'
+    assert packages[0].platform is None
+    assert packages[0].path == 'plugin.test/plugin.test-8.0.0.zip'
+    assert packages[0].size == stable.stat().st_size
 
 
 def test_scan_packages_rejects_wrong_directory_and_filename(tmp_path):
@@ -274,10 +399,60 @@ def test_scan_packages_rejects_wrong_directory_and_filename(tmp_path):
         sync.scan_packages(tmp_path / 'zips')
 
 
-def test_strip_xml_declaration_removes_only_declaration():
-    stripped = sync.strip_xml_declaration('<?xml version="1.0"?>\n<addon>\n  <x/>\n</addon>\n')
+def test_scan_packages_rejects_unknown_platform_and_mixed_layouts(tmp_path):
+    unknown = tmp_path / 'unknown' / 'zips' / 'plugin.test+notaplatform' / 'plugin.test-1.0.0.zip'
+    unknown.parent.mkdir(parents=True)
+    write_test_zip(unknown)
+    with pytest.raises(sync.RepositorySyncError, match='unknown Kodi platform tag'):
+        sync.scan_packages(tmp_path / 'unknown' / 'zips')
 
-    assert stripped == '<addon>\n  <x/>\n</addon>'
+    mixed_zips = tmp_path / 'mixed' / 'zips'
+    plain = mixed_zips / 'plugin.test' / 'plugin.test-1.0.0.zip'
+    platformed = mixed_zips / 'plugin.test+linux-x86_64' / 'plugin.test-1.0.0.zip'
+    plain.parent.mkdir(parents=True)
+    platformed.parent.mkdir(parents=True)
+    write_test_zip(plain)
+    write_test_zip(platformed)
+    with pytest.raises(sync.RepositorySyncError, match='mixes platform-specific and unplatformed'):
+        sync.scan_packages(mixed_zips)
+
+
+def test_scan_and_generate_index_supports_platform_specific_entries(tmp_path):
+    zips = tmp_path / 'zips'
+    for platform_dir, original_platform in [
+        ('inputstream.test+linux-x86_64', 'linux'),
+        ('inputstream.test+windows-i686', 'windows'),
+    ]:
+        zip_path = zips / platform_dir / 'inputstream.test-21.1.1.zip'
+        zip_path.parent.mkdir(parents=True)
+        platform_zip(zip_path, platform=original_platform)
+
+    packages = sync.scan_packages(zips)
+
+    assert [package.platform for package in packages] == ['linux-x86_64', 'windows-i686']
+    assert [package.path for package in packages] == [
+        'inputstream.test+linux-x86_64/inputstream.test-21.1.1.zip',
+        'inputstream.test+windows-i686/inputstream.test-21.1.1.zip',
+    ]
+
+    sync.generate_index(zips, tmp_path)
+    root = ET.parse(tmp_path / 'addons.xml').getroot()
+    entries = root.findall("addon[@id='inputstream.test']")
+    assert len(entries) == 2
+    indexed = {}
+    for entry in entries:
+        metadata = entry.find("extension[@point='xbmc.addon.metadata']")
+        indexed[metadata.findtext('platform')] = (metadata.findtext('path'), metadata.findtext('size'))
+    assert indexed == {
+        'linux-x86_64': (
+            'inputstream.test+linux-x86_64/inputstream.test-21.1.1.zip',
+            str((zips / 'inputstream.test+linux-x86_64' / 'inputstream.test-21.1.1.zip').stat().st_size),
+        ),
+        'windows-i686': (
+            'inputstream.test+windows-i686/inputstream.test-21.1.1.zip',
+            str((zips / 'inputstream.test+windows-i686' / 'inputstream.test-21.1.1.zip').stat().st_size),
+        ),
+    }
 
 
 def test_generate_index_writes_latest_xml_and_matching_md5(tmp_path):

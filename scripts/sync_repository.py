@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Synchronize released Kodi add-on zips into this repository.
 
-The filesystem is the repository state: versioned zips live under zips/<addon-id>/, while
-addons.xml and addons.xml.md5 are generated from the newest zip for each add-on. Release assets
-are immutable once copied; publishing the same add-on version with different bytes is rejected.
+The filesystem is the repository state: versioned zips live under zips/<addon-id>/ or, for
+platform-specific binary add-ons, zips/<addon-id>+<platform>/. addons.xml and addons.xml.md5 are
+generated from the newest zip for each add-on platform. Release assets are immutable once copied;
+publishing the same add-on version with different bytes is rejected.
 """
 
 from __future__ import annotations
@@ -28,6 +29,28 @@ from packaging.version import InvalidVersion, Version
 
 FIXED_ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 REGISTRY_VERSION = 1
+
+# Tags accepted by Kodi 20/21's platform filter, plus release filename spellings used by common
+# multi-platform builders. Directory names follow the official repository's <addon>+<platform> form.
+KODI_PLATFORM_TAGS = frozenset({
+    'all',
+    'android', 'android-armv7', 'android-aarch64', 'android-i686', 'android-x86_64',
+    'freebsd',
+    'linux', 'linux-armv7', 'linux-armv8', 'linux-aarch64', 'linux-i686', 'linux-x86_64',
+    'windx', 'windows', 'windows-i686', 'windows-x86_64', 'windows-arm64', 'windowsstore',
+    'darwin_embedded', 'ios', 'ios-aarch64', 'tvos', 'tvos-aarch64',
+    'wasm',
+    'osx', 'osx64', 'osx-x86_64', 'osxarm64', 'osx-arm64',
+})
+ASSET_PLATFORM_ALIASES = {
+    'android-arm64-v8a': 'android-aarch64',
+    'android-armeabi-v7a': 'android-armv7',
+    'android-x86': 'android-i686',
+    'linux-armhf': 'linux-armv7',
+    'macos': 'osx',
+    'windows-x86': 'windows-i686',
+    'windows-x64': 'windows-x86_64',
+}
 
 
 class RepositorySyncError(RuntimeError):
@@ -66,6 +89,23 @@ class Release:
 @dataclass(frozen=True, slots=True)
 class AddonSource:
     repo: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DownloadedPackage:
+    path: Path
+    metadata: AddonMetadata
+    platform: str | None
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class RepositoryPackage:
+    metadata: AddonMetadata
+    platform: str | None
+    path: str
+    size: int
 
 
 class ReleaseClient(Protocol):
@@ -203,6 +243,7 @@ def inspect_addon_zip(zip_path: Path) -> AddonMetadata:
             f'zip top-level directory {root_name!r} does not match add-on id {addon_id!r}: {zip_path}'
         )
     version_key(version)
+    metadata_extension(root)
     return AddonMetadata(addon_id=addon_id, version=version, addon_xml=addon_xml)
 
 
@@ -245,7 +286,77 @@ def _release_zip_assets(release: Release) -> tuple[ReleaseAsset, ...]:
                  if asset.name.lower().endswith('.zip') and not asset.name.lower().endswith('-debug.zip'))
 
 
-def download_latest_addon(client: ReleaseClient, source: AddonSource, download_dir: Path) -> tuple[Path, AddonMetadata]:
+def metadata_platforms(metadata: AddonMetadata) -> tuple[str, ...]:
+    root = ET.fromstring(metadata.addon_xml)
+    platform_element = metadata_extension(root).find('platform')
+    if platform_element is None or not platform_element.text:
+        return ()
+    return tuple(part for part in platform_element.text.split() if part)
+
+
+def platform_family(platform: str) -> str:
+    for family in ('android', 'linux', 'windows', 'osx'):
+        if platform == family or platform.startswith(f'{family}-'):
+            return family
+    if platform in {'osx64', 'osxarm64'}:
+        return 'osx'
+    return platform
+
+
+def select_asset_platform(asset_name: str, inferred: str, metadata: AddonMetadata) -> str:
+    declared_platforms = metadata_platforms(metadata)
+    if not declared_platforms or inferred in declared_platforms:
+        return inferred
+    if len(declared_platforms) != 1:
+        declared = ', '.join(declared_platforms)
+        raise RepositorySyncError(
+            f'release asset {asset_name} platform {inferred} is absent from addon.xml platforms {declared}'
+        )
+
+    declared = declared_platforms[0]
+    inferred_family = platform_family(inferred)
+    declared_family = platform_family(declared)
+    if declared_family != inferred_family:
+        raise RepositorySyncError(
+            f'release asset {asset_name} platform {inferred} conflicts with addon.xml platform {declared}'
+        )
+    if declared == declared_family:
+        # Kodi's Linux build templates often use the broad family tag in the zip even though the
+        # artifact filename identifies the architecture. The repository entry can safely narrow it.
+        return inferred
+    if inferred == inferred_family:
+        # Some aggregate names such as "macos" identify only the family. Prefer the more precise
+        # platform already validated by the add-on build rather than claiming every architecture.
+        return declared
+    raise RepositorySyncError(
+        f'release asset {asset_name} platform {inferred} conflicts with addon.xml platform {declared}'
+    )
+
+
+def _asset_platform(asset_name: str, metadata: AddonMetadata) -> str | None:
+    canonical = metadata.canonical_filename
+    if asset_name == canonical:
+        return None
+
+    canonical_stem = canonical[:-len('.zip')]
+    prefix = f'{canonical_stem}-'
+    if not asset_name.startswith(prefix):
+        # Some release workflows normalize characters such as '~' in the published filename. The
+        # canonical repository filename is derived from addon.xml, so an unrecognized single-asset
+        # name is still valid; multi-asset releases are rejected later unless platforms are distinct.
+        return None
+    asset_suffix = asset_name[len(prefix):-len('.zip')]
+    platform = ASSET_PLATFORM_ALIASES.get(asset_suffix, asset_suffix)
+    if platform not in KODI_PLATFORM_TAGS:
+        raise RepositorySyncError(
+            f'release asset {asset_name} has unknown Kodi platform suffix {asset_suffix!r}'
+        )
+    return select_asset_platform(asset_name, platform, metadata)
+
+
+def download_latest_addons(client: ReleaseClient,
+                           source: AddonSource,
+                           download_dir: Path) -> tuple[DownloadedPackage, ...]:
     candidates = [release for release in client.releases(source.repo) if not release.draft]
     candidates.sort(key=_release_sort_key, reverse=True)
     saw_zip = False
@@ -255,33 +366,62 @@ def download_latest_addon(client: ReleaseClient, source: AddonSource, download_d
         if not assets:
             continue
         saw_zip = True
-        if len(assets) != 1:
-            names = ', '.join(asset.name for asset in assets)
-            raise RepositorySyncError(f'{source.repo} release {release.tag} has ambiguous zip assets: {names}')
-        asset = assets[0]
-        destination = download_dir / f'{source.repo.replace("/", "_")}-{release.tag}-{asset.name}'
-        client.download(asset.download_url, destination)
-        metadata = inspect_addon_zip(destination)
-        return destination, metadata
+        downloaded = []
+        for asset in assets:
+            destination = download_dir / f'{source.repo.replace("/", "_")}-{release.tag}-{asset.name}'
+            client.download(asset.download_url, destination)
+            metadata = inspect_addon_zip(destination)
+            downloaded.append(DownloadedPackage(path=destination,
+                                                metadata=metadata,
+                                                platform=_asset_platform(asset.name, metadata)))
+
+        first = downloaded[0].metadata
+        mismatched = [package.metadata.canonical_filename for package in downloaded
+                      if (package.metadata.addon_id, package.metadata.version) !=
+                      (first.addon_id, first.version)]
+        if mismatched:
+            names = ', '.join(sorted(mismatched))
+            raise RepositorySyncError(
+                f'{source.repo} release {release.tag} platform zips have mismatched metadata: {names}'
+            )
+
+        platforms = [package.platform for package in downloaded]
+        if len(downloaded) > 1 and None in platforms:
+            raise RepositorySyncError(
+                f'{source.repo} release {release.tag} has ambiguous zip assets without platform suffixes'
+            )
+        if len(platforms) != len(set(platforms)):
+            raise RepositorySyncError(f'{source.repo} release {release.tag} has duplicate platform zips')
+        return tuple(sorted(downloaded, key=lambda package: (package.platform or '', package.path.name)))
 
     if saw_zip:
         raise RepositorySyncError(f'{source.repo} has release zip assets, but none could be used')
     raise RepositorySyncError(f'{source.repo} has no published releases with zip assets')
 
 
-def copy_immutable_package(source: Path, metadata: AddonMetadata, zips_root: Path) -> str:
-    target_dir = zips_root / metadata.addon_id
+def package_dir_name(addon_id: str, platform: str | None) -> str:
+    return addon_id if platform is None else f'{addon_id}+{platform}'
+
+
+def copy_immutable_package(source: Path,
+                           metadata: AddonMetadata,
+                           zips_root: Path,
+                           platform: str | None = None) -> str:
+    target_dir = zips_root / package_dir_name(metadata.addon_id, platform)
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / metadata.canonical_filename
+    label = f'{metadata.addon_id} {metadata.version}'
+    if platform is not None:
+        label += f' ({platform})'
     source_bytes = source.read_bytes()
     if target.exists():
         if target.read_bytes() == source_bytes:
-            return f'{metadata.addon_id} {metadata.version} is already present'
+            return f'{label} is already present'
         raise RepositorySyncError(
             f'{target} already exists with different bytes; bump the add-on version instead of replacing it'
         )
     target.write_bytes(source_bytes)
-    return f'added {metadata.addon_id} {metadata.version}'
+    return f'added {label}'
 
 
 def _package_files(source_dir: Path) -> Sequence[Path]:
@@ -310,6 +450,7 @@ def write_addon_zip(source_dir: Path, target: Path) -> AddonMetadata:
     version = root.get('version') or ''
     if not addon_id or not version:
         raise RepositorySyncError('repository addon.xml is missing an id or version')
+    metadata_extension(root)
     metadata = AddonMetadata(addon_id=addon_id, version=version, addon_xml=addon_xml)
     version_key(version)
 
@@ -356,40 +497,82 @@ def build_repository_package(source_dir: Path, zips_root: Path) -> str:
     return f'built {metadata.addon_id} {metadata.version}'
 
 
-def scan_packages(zips_root: Path) -> dict[str, AddonMetadata]:
-    packages: dict[str, AddonMetadata] = {}
-    if not zips_root.exists():
-        return packages
-    for addon_dir in sorted(path for path in zips_root.iterdir() if path.is_dir()):
-        versions = []
-        for zip_path in sorted(addon_dir.glob('*.zip')):
-            metadata = inspect_addon_zip(zip_path)
-            if metadata.addon_id != addon_dir.name:
-                raise RepositorySyncError(f'{zip_path} is stored under the wrong add-on directory')
-            if zip_path.name != metadata.canonical_filename:
-                raise RepositorySyncError(
-                    f'{zip_path.name} does not match canonical name {metadata.canonical_filename}'
-                )
-            versions.append(metadata)
-        if not versions:
-            raise RepositorySyncError(f'add-on zip directory is empty: {addon_dir}')
-        latest = max(versions, key=lambda item: version_key(item.version))
-        packages[latest.addon_id] = latest
-    return packages
+def split_package_dir(addon_dir: Path) -> tuple[str, str | None]:
+    parts = addon_dir.name.rsplit('+', 1)
+    if len(parts) == 1:
+        return addon_dir.name, None
+    addon_id, platform = parts
+    if platform not in KODI_PLATFORM_TAGS:
+        raise RepositorySyncError(f'{addon_dir} uses unknown Kodi platform tag {platform!r}')
+    return addon_id, platform
 
 
-def strip_xml_declaration(addon_xml: str) -> str:
-    lines = addon_xml.strip().splitlines()
-    if lines and lines[0].lstrip().startswith('<?xml'):
-        lines = lines[1:]
-    return '\n'.join(line.rstrip() for line in lines).strip()
+def scan_packages(zips_root: Path) -> tuple[RepositoryPackage, ...]:
+    packages = []
+    if zips_root.exists():
+        for addon_dir in sorted(path for path in zips_root.iterdir() if path.is_dir()):
+            addon_id, platform = split_package_dir(addon_dir)
+            versions = []
+            for zip_path in sorted(addon_dir.glob('*.zip')):
+                metadata = inspect_addon_zip(zip_path)
+                if metadata.addon_id != addon_id:
+                    raise RepositorySyncError(f'{zip_path} is stored under the wrong add-on directory')
+                if zip_path.name != metadata.canonical_filename:
+                    raise RepositorySyncError(
+                        f'{zip_path.name} does not match canonical name {metadata.canonical_filename}'
+                    )
+                versions.append((metadata, zip_path))
+            if not versions:
+                raise RepositorySyncError(f'add-on zip directory is empty: {addon_dir}')
+            latest, zip_path = max(versions, key=lambda item: version_key(item[0].version))
+            packages.append(RepositoryPackage(metadata=latest,
+                                              platform=platform,
+                                              path=zip_path.relative_to(zips_root).as_posix(),
+                                              size=zip_path.stat().st_size))
+
+    by_addon: dict[str, list[RepositoryPackage]] = {}
+    for package in packages:
+        by_addon.setdefault(package.metadata.addon_id, []).append(package)
+    for addon_id, entries in by_addon.items():
+        if len(entries) > 1 and any(package.platform is None for package in entries):
+            raise RepositorySyncError(f'{addon_id} mixes platform-specific and unplatformed zips')
+    return tuple(sorted(packages,
+                        key=lambda package: (package.metadata.addon_id, package.platform or '')))
+
+
+def metadata_extension(root: ET.Element) -> ET.Element:
+    for point in ('kodi.addon.metadata', 'xbmc.addon.metadata'):
+        element = root.find(f"extension[@point='{point}']")
+        if element is not None:
+            return element
+    raise RepositorySyncError(f"add-on {root.get('id', '<unknown>')} has no metadata extension")
+
+
+def index_entry_xml(package: RepositoryPackage) -> str:
+    root = ET.fromstring(package.metadata.addon_xml)
+    metadata_element = metadata_extension(root)
+    for element in list(metadata_element):
+        if element.tag in {'size', 'path'}:
+            metadata_element.remove(element)
+
+    if package.platform is not None:
+        platform_element = metadata_element.find('platform')
+        if platform_element is None:
+            platform_element = ET.Element('platform')
+            metadata_element.insert(0, platform_element)
+        platform_element.text = package.platform
+
+    size_element = ET.SubElement(metadata_element, 'size')
+    size_element.text = str(package.size)
+    path_element = ET.SubElement(metadata_element, 'path')
+    path_element.text = package.path
+    return ET.tostring(root, encoding='unicode')
 
 
 def generate_index(zips_root: Path, output_root: Path) -> tuple[bool, bool]:
     packages = scan_packages(zips_root)
     addons_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n'
-    addons_xml += '\n\n'.join(strip_xml_declaration(packages[addon_id].addon_xml)
-                              for addon_id in sorted(packages))
+    addons_xml += '\n\n'.join(index_entry_xml(package) for package in packages)
     addons_xml += '\n</addons>\n'
     xml_bytes = addons_xml.encode('utf-8')
     digest = hashlib.md5(xml_bytes).hexdigest()  # noqa: S324 - Kodi requires this legacy checksum format.
@@ -416,8 +599,11 @@ def sync_repository(config_path: Path,
         with tempfile.TemporaryDirectory() as temporary:
             download_dir = Path(temporary)
             for source in load_registry(config_path):
-                package_path, metadata = download_latest_addon(client, source, download_dir)
-                messages.append(copy_immutable_package(package_path, metadata, zips_root))
+                for package in download_latest_addons(client, source, download_dir):
+                    messages.append(copy_immutable_package(package.path,
+                                                           package.metadata,
+                                                           zips_root,
+                                                           platform=package.platform))
     xml_changed, md5_changed = generate_index(zips_root, output_root)
     if xml_changed:
         messages.append('updated addons.xml')

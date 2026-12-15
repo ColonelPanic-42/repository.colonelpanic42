@@ -3,6 +3,9 @@
   "addons": [
     {
       "repo": "ColonelPanic-42/plugin.video.youtube"
+    },
+    {
+      "repo": "ColonelPanic-42/inputstream.SABR"
     }
   ]
 }
