@@ -64,6 +64,22 @@
   <size>3702462</size><path>inputstream.sabr+android-x86_64/inputstream.sabr-21.1.1.zip</path></extension>
 </addon>
 
+<addon id="inputstream.sabr" version="21.1.1~armv8a32" name="InputStream SABR" provider-name="anxdpanic">
+  <requires>
+<import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
+<import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
+<import addon="kodi.binary.global.filesystem" minversion="1.1.7" version="1.1.8" />
+<import addon="kodi.binary.instance.inputstream" minversion="3.2.0" version="3.2.0" /></requires>
+  <extension point="kodi.inputstream" name="sabr" extension="" tags="true" listitemprops="ustreamer_config|audio_format|audio_tracks|video_format|video_formats|max_bandwidth|client_name|client_version|po_token|reload_url|player_url|user_agent" library_linux="inputstream.sabr.so.21.1.1" />
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Plays YouTube's server ABR (SABR) streams</summary>
+    <description lang="en_GB">An InputStream for YouTube videos offered only through SABR, YouTube's server-driven adaptive streaming. Another add-on hands it the stream address and the formats to play.</description>
+    <platform>linux</platform>
+    <license>GPL-2.0-or-later</license>
+    <source>https://github.com/anxdpanic/inputstream.SABR</source>
+  <size>679606</size><path>inputstream.sabr+linux/inputstream.sabr-21.1.1~armv8a32.zip</path></extension>
+</addon>
+
 <addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />

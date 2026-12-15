@@ -135,12 +135,15 @@ def test_inspect_addon_zip_rejects_missing_addon_xml_and_duplicates(tmp_path):
         sync.inspect_addon_zip(duplicate)
 
 
-def test_version_key_orders_prerelease_before_release_and_tilde_like_dotted():
+def test_version_key_uses_kodi_tilde_ordering():
     beta = sync.version_key('8.0.0~beta15')
     stable = sync.version_key('8.0.0')
 
     assert beta < stable
-    assert beta == sync.version_key('8.0.0.beta15')
+    assert sync.version_key('8.0.0.beta15') > stable
+    assert sync.version_key('21.1.1~armv8a32') < sync.version_key('21.1.1')
+    assert sync.version_key('1:21.1.1') > sync.version_key('21.1.1')
+    assert sync.version_key('21.1.1-1') > sync.version_key('21.1.1')
 
 
 def valid_registry(tmp_path, repos=('owner/repo',)):
@@ -313,6 +316,44 @@ def test_download_latest_addons_rejects_mismatched_platform_metadata(tmp_path):
 
     with pytest.raises(sync.RepositorySyncError, match='mismatched metadata'):
         sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+
+def test_create_linux_armv8_fallback_rewrites_version_and_preserves_contents(tmp_path):
+    xml_text = addon_xml('inputstream.test', '21.1.1', platform='linux')
+    source = write_test_zip(
+        tmp_path / 'inputstream.test-21.1.1-linux-armhf.zip',
+        addon_id='inputstream.test',
+        xml_text=xml_text,
+        extra_entries={'inputstream.test/inputstream.test.so.21.1.1': b'elf-binary'},
+    )
+    package = sync.DownloadedPackage(path=source,
+                                     metadata=sync.inspect_addon_zip(source),
+                                     platform='linux-armv7')
+
+    fallback = sync.create_linux_armv8_fallback(package)
+
+    assert fallback is not None
+    assert fallback.platform == 'linux'
+    assert fallback.metadata.version == '21.1.1~armv8a32'
+    assert fallback.metadata.canonical_filename == 'inputstream.test-21.1.1~armv8a32.zip'
+    with zipfile.ZipFile(fallback.path) as archive:
+        assert archive.read('inputstream.test/inputstream.test.so.21.1.1') == b'elf-binary'
+        assert b'version="21.1.1~armv8a32"' in archive.read('inputstream.test/addon.xml')
+    assert sync.version_key(fallback.metadata.version) < sync.version_key(package.metadata.version)
+
+
+def test_create_linux_armv8_fallback_is_limited_to_generic_linux_armv7_packages(tmp_path):
+    exact = platform_zip(tmp_path / 'exact.zip', platform='linux-armv7')
+    exact_package = sync.DownloadedPackage(path=exact,
+                                           metadata=sync.inspect_addon_zip(exact),
+                                           platform='linux-armv7')
+    aarch64 = platform_zip(tmp_path / 'aarch64.zip', platform='linux')
+    aarch64_package = sync.DownloadedPackage(path=aarch64,
+                                             metadata=sync.inspect_addon_zip(aarch64),
+                                             platform='linux-aarch64')
+
+    assert sync.create_linux_armv8_fallback(exact_package) is None
+    assert sync.create_linux_armv8_fallback(aarch64_package) is None
 
 
 def test_copy_immutable_package_uses_canonical_tilde_filename(tmp_path):
