@@ -236,14 +236,35 @@ def test_download_latest_addons_accepts_zero_abbreviated_legacy_numeric_tags(tmp
     assert packages[0].metadata.version == '2.0.0'
 
 
-def test_download_latest_addons_verifies_the_version_encoded_in_a_controlled_tag(tmp_path):
-    payload = write_test_zip(tmp_path / 'release.zip', version='8.0.0~beta17').read_bytes()
+def test_download_latest_addons_rescans_when_a_controlled_tag_version_mismatches(tmp_path):
+    beta = write_test_zip(tmp_path / 'beta.zip', version='8.0.0~beta17')
+    stable = write_test_zip(tmp_path / 'stable.zip', version='8.0.1')
     client = FakeClient([
-        release('v8.0.0-beta16', '2026-01-02T00:00:00Z', [('release.zip', 'https://example.test/release.zip')])
-    ], {'https://example.test/release.zip': payload})
+        release('v8.0.0', '2026-01-03T00:00:00Z', [('stable.zip', 'https://example.test/stable.zip')]),
+        release('v8.0.0-beta17', '2026-01-02T00:00:00Z', [('beta.zip', 'https://example.test/beta.zip')]),
+    ], {'https://example.test/beta.zip': beta.read_bytes(),
+        'https://example.test/stable.zip': stable.read_bytes()})
 
-    with pytest.raises(sync.RepositorySyncError, match='expected 8.0.0~beta16'):
-        sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '8.0.1'
+    assert client.downloaded == ['https://example.test/stable.zip', 'https://example.test/beta.zip']
+
+
+def test_download_latest_addons_scans_past_a_zero_abbreviated_high_tag(tmp_path):
+    beta = write_test_zip(tmp_path / 'beta.zip', version='8.0.0~beta17')
+    abbreviated = write_test_zip(tmp_path / 'abbreviated.zip', version='8.0')
+    client = FakeClient([
+        release('v8.0.0', '2026-01-03T00:00:00Z', [('abbreviated.zip', 'https://example.test/abbreviated.zip')]),
+        release('v8.0.0-beta17', '2026-01-02T00:00:00Z', [('beta.zip', 'https://example.test/beta.zip')]),
+    ], {'https://example.test/beta.zip': beta.read_bytes(),
+        'https://example.test/abbreviated.zip': abbreviated.read_bytes()})
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '8.0.0~beta17'
 
 
 def test_download_latest_addon_uses_newest_non_draft_release(tmp_path):

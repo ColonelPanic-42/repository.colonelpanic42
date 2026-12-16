@@ -506,50 +506,21 @@ def release_tag_version(tag: str) -> str | None:
     return version
 
 
-def version_hint_matches(expected: str, actual: str) -> bool:
-    """Whether a release-tag version identifies the archive version.
-
-    Legacy releases often abbreviate numeric versions (`v2` for `2.0.0`). Trailing zero components are
-    insignificant only for this compatibility comparison; ordering still uses the exact Kodi version rules.
-    """
-    if expected == actual:
-        return True
-
-    def numeric_parts(version: str) -> tuple[str, ...] | None:
-        if not re.fullmatch(r'\d+(?:\.\d+)*', version):
-            return None
-        parts = tuple(version.split('.'))
-        while len(parts) > 1 and parts[-1] == '0':
-            parts = parts[:-1]
-        return parts
-
-    expected_parts = numeric_parts(expected)
-    return expected_parts is not None and expected_parts == numeric_parts(actual)
-
-
-def select_release_candidate(releases: Sequence[Release]) -> tuple[Release, str | None]:
-    """Choose the highest-version release, falling back to publication order for legacy tags."""
+def decoded_release_candidates(releases: Sequence[Release]) -> list[tuple[Release, str | None]]:
+    """Non-draft releases with zip assets, paired with their controlled tag version when decodable."""
     with_zips = [release for release in releases
                  if not release.draft and _release_zip_assets(release)]
     if not with_zips:
         if any(not release.draft and release.assets for release in releases):
             raise RepositorySyncError('release zip assets exist, but none could be used')
         raise RepositorySyncError('no published releases with zip assets')
-
-    decoded = [(release, release_tag_version(release.tag)) for release in with_zips]
-    if any(version is None for _, version in decoded):
-        return sorted(with_zips, key=_release_sort_key, reverse=True)[0], None
-    return max(decoded, key=lambda item: (version_key(item[1] or ''), item[0].published_at))
+    return [(release, release_tag_version(release.tag)) for release in with_zips]
 
 
-def download_latest_addons(client: ReleaseClient,
-                           source: AddonSource,
-                           download_dir: Path) -> tuple[DownloadedPackage, ...]:
-    try:
-        release, expected_version = select_release_candidate(list(client.releases(source.repo)))
-    except RepositorySyncError as exc:
-        raise RepositorySyncError(f'{source.repo} has {exc}') from exc
-
+def download_release_packages(client: ReleaseClient,
+                              source: AddonSource,
+                              release: Release,
+                              download_dir: Path) -> tuple[DownloadedPackage, ...]:
     downloaded = []
     for asset in _release_zip_assets(release):
         destination = download_dir / f'{source.repo.replace("/", "_")}-{release.tag}-{asset.name}'
@@ -576,12 +547,75 @@ def download_latest_addons(client: ReleaseClient,
         )
     if len(platforms) != len(set(platforms)):
         raise RepositorySyncError(f'{source.repo} release {release.tag} has duplicate platform zips')
-    if expected_version is not None and not version_hint_matches(expected_version, first.version):
-        raise RepositorySyncError(
-            f'{source.repo} release {release.tag} contains version {first.version}, expected {expected_version}'
-        )
     return tuple(sorted(downloaded, key=lambda package: (package.platform or '', package.path.name)))
 
+
+DownloadedRelease = tuple[Release, tuple[DownloadedPackage, ...]]
+
+
+def newer_downloaded_release(current: DownloadedRelease, candidate: DownloadedRelease) -> DownloadedRelease:
+    current_release, current_packages = current
+    candidate_release, candidate_packages = candidate
+    current_key = (version_key(current_packages[0].metadata.version), current_release.published_at)
+    candidate_key = (version_key(candidate_packages[0].metadata.version), candidate_release.published_at)
+    return candidate if candidate_key > current_key else current
+
+
+def scan_release_versions(client: ReleaseClient,
+                          source: AddonSource,
+                          decoded: Sequence[tuple[Release, str | None]],
+                          download_dir: Path,
+                          already_downloaded: DownloadedRelease) -> tuple[DownloadedPackage, ...]:
+    """Scan release archives when tag hints cannot be trusted as exact versions."""
+    best = already_downloaded
+    for release, _ in sorted(decoded, key=lambda item: item[0].published_at, reverse=True):
+        if release.tag == already_downloaded[0].tag:
+            continue
+        try:
+            candidate = (release, download_release_packages(client, source, release, download_dir))
+        except RepositorySyncError as exc:
+            print(f'skipping {source.repo} release {release.tag}: {exc}')
+            continue
+        best = newer_downloaded_release(best, candidate)
+    return best[1]
+
+
+def download_latest_addons(client: ReleaseClient,
+                           source: AddonSource,
+                           download_dir: Path) -> tuple[DownloadedPackage, ...]:
+    try:
+        decoded = decoded_release_candidates(list(client.releases(source.repo)))
+    except RepositorySyncError as exc:
+        raise RepositorySyncError(f'{source.repo} has {exc}') from exc
+
+    if all(version is not None for _, version in decoded):
+        release, expected_version = max(
+            decoded, key=lambda item: (version_key(item[1] or ''), item[0].published_at))
+        packages = download_release_packages(client, source, release, download_dir)
+        actual_version = packages[0].metadata.version
+        if actual_version == expected_version:
+            return packages
+        print(f'{source.repo} release {release.tag} contains version {actual_version} instead of tag version '
+              f'{expected_version}; scanning release archives')
+        return scan_release_versions(client, source, decoded, download_dir, (release, packages))
+
+    ordered = sorted(decoded, key=lambda item: item[0].published_at, reverse=True)
+    best = None
+    first_error = None
+    for release, _ in ordered:
+        try:
+            candidate = (release, download_release_packages(client, source, release, download_dir))
+        except RepositorySyncError as exc:
+            if first_error is None:
+                first_error = exc
+            print(f'skipping {source.repo} release {release.tag}: {exc}')
+            continue
+        best = candidate if best is None else newer_downloaded_release(best, candidate)
+    if best is not None:
+        return best[1]
+    if first_error is not None:
+        raise first_error
+    raise RepositorySyncError(f'{source.repo} has no usable release zip assets')
 
 def package_dir_name(addon_id: str, platform: str | None) -> str:
     return addon_id if platform is None else f'{addon_id}+{platform}'
