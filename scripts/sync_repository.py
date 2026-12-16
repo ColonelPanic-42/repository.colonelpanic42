@@ -522,8 +522,10 @@ def download_release_packages(client: ReleaseClient,
                               release: Release,
                               download_dir: Path) -> tuple[DownloadedPackage, ...]:
     downloaded = []
-    for asset in _release_zip_assets(release):
-        destination = download_dir / f'{source.repo.replace("/", "_")}-{release.tag}-{asset.name}'
+    download_dir.mkdir(parents=True, exist_ok=True)
+    release_dir = Path(tempfile.mkdtemp(prefix='release-', dir=download_dir))
+    for index, asset in enumerate(_release_zip_assets(release)):
+        destination = release_dir / f'asset-{index}.zip'
         client.download(asset.download_url, destination)
         metadata = inspect_addon_zip(destination)
         downloaded.append(DownloadedPackage(path=destination,

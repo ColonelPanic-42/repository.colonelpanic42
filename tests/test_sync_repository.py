@@ -208,6 +208,23 @@ def test_release_tag_version_decodes_controlled_prerelease_encoding():
     assert sync.release_tag_version('new') is None
 
 
+def test_download_release_packages_never_reuses_paths_across_colliding_tags_and_assets(tmp_path):
+    first_payload = write_test_zip(tmp_path / 'first.zip', version='2.0').read_bytes()
+    second_payload = write_test_zip(tmp_path / 'second.zip', version='1.0').read_bytes()
+    first_release = release('v1', '2026-01-02T00:00:00Z', [('b-c.zip', 'https://example.test/first.zip')])
+    second_release = release('v1-b', '2026-01-01T00:00:00Z', [('c.zip', 'https://example.test/second.zip')])
+    client = FakeClient([], {'https://example.test/first.zip': first_payload,
+                             'https://example.test/second.zip': second_payload})
+    source = sync.AddonSource('owner/repo')
+
+    first = sync.download_release_packages(client, source, first_release, tmp_path / 'downloads')
+    second = sync.download_release_packages(client, source, second_release, tmp_path / 'downloads')
+
+    assert first[0].path != second[0].path
+    assert sync.inspect_addon_zip(first[0].path).version == '2.0'
+    assert sync.inspect_addon_zip(second[0].path).version == '1.0'
+
+
 def test_download_latest_addons_uses_highest_version_not_publication_order(tmp_path):
     high = write_test_zip(tmp_path / 'high.zip', version='1.2.0+cp1')
     low = write_test_zip(tmp_path / 'low.zip', version='1.2.0')
