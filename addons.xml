@@ -176,7 +176,7 @@
   <size>661109</size><path>inputstream.sabr+windows-x86_64/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="plugin.video.youtube" name="YouTube" version="8.0.0~beta17+cp1" provider-name="anxdpanic">
+<addon id="plugin.video.youtube" name="YouTube" version="8.0.0~beta17+cp2" provider-name="anxdpanic">
     <requires>
         <import addon="xbmc.python" version="3.0.1" />
         <import addon="inputstream.adaptive" version="20.3.14" />
@@ -212,7 +212,7 @@
             <screenshot>resources/screenshots/screenshot-05.jpg</screenshot>
         </assets>
         <reuselanguageinvoker>true</reuselanguageinvoker>
-    <size>847307</size><path>plugin.video.youtube/plugin.video.youtube-8.0.0~beta17+cp1.zip</path></extension>
+    <size>847685</size><path>plugin.video.youtube/plugin.video.youtube-8.0.0~beta17+cp2.zip</path></extension>
 </addon>
 
 <addon id="repository.colonelpanic42" name="ColonelPanic42 Add-on Repository" version="1.0.0" provider-name="ColonelPanic-42">
