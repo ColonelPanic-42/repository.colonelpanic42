@@ -224,6 +224,18 @@ def test_download_latest_addons_uses_highest_version_not_publication_order(tmp_p
     assert client.downloaded == ['https://example.test/high.zip']
 
 
+def test_download_latest_addons_accepts_zero_abbreviated_legacy_numeric_tags(tmp_path):
+    payload = write_test_zip(tmp_path / 'release.zip', version='2.0.0').read_bytes()
+    client = FakeClient([
+        release('v2', '2026-01-02T00:00:00Z', [('release.zip', 'https://example.test/release.zip')])
+    ], {'https://example.test/release.zip': payload})
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '2.0.0'
+
+
 def test_download_latest_addons_verifies_the_version_encoded_in_a_controlled_tag(tmp_path):
     payload = write_test_zip(tmp_path / 'release.zip', version='8.0.0~beta17').read_bytes()
     client = FakeClient([

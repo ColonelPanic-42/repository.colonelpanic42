@@ -506,6 +506,27 @@ def release_tag_version(tag: str) -> str | None:
     return version
 
 
+def version_hint_matches(expected: str, actual: str) -> bool:
+    """Whether a release-tag version identifies the archive version.
+
+    Legacy releases often abbreviate numeric versions (`v2` for `2.0.0`). Trailing zero components are
+    insignificant only for this compatibility comparison; ordering still uses the exact Kodi version rules.
+    """
+    if expected == actual:
+        return True
+
+    def numeric_parts(version: str) -> tuple[str, ...] | None:
+        if not re.fullmatch(r'\d+(?:\.\d+)*', version):
+            return None
+        parts = tuple(version.split('.'))
+        while len(parts) > 1 and parts[-1] == '0':
+            parts = parts[:-1]
+        return parts
+
+    expected_parts = numeric_parts(expected)
+    return expected_parts is not None and expected_parts == numeric_parts(actual)
+
+
 def select_release_candidate(releases: Sequence[Release]) -> tuple[Release, str | None]:
     """Choose the highest-version release, falling back to publication order for legacy tags."""
     with_zips = [release for release in releases
@@ -555,7 +576,7 @@ def download_latest_addons(client: ReleaseClient,
         )
     if len(platforms) != len(set(platforms)):
         raise RepositorySyncError(f'{source.repo} release {release.tag} has duplicate platform zips')
-    if expected_version is not None and first.version != expected_version:
+    if expected_version is not None and not version_hint_matches(expected_version, first.version):
         raise RepositorySyncError(
             f'{source.repo} release {release.tag} contains version {first.version}, expected {expected_version}'
         )
