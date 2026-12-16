@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -13,10 +13,10 @@
     <platform>android-aarch64</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>3548627</size><path>inputstream.sabr+android-aarch64/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>3548631</size><path>inputstream.sabr+android-aarch64/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -29,10 +29,10 @@
     <platform>android-armv7</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>3423625</size><path>inputstream.sabr+android-armv7/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>3423629</size><path>inputstream.sabr+android-armv7/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -45,10 +45,10 @@
     <platform>android-i686</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>3693994</size><path>inputstream.sabr+android-i686/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>3693998</size><path>inputstream.sabr+android-i686/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -61,10 +61,10 @@
     <platform>android-x86_64</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>3702462</size><path>inputstream.sabr+android-x86_64/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>3702466</size><path>inputstream.sabr+android-x86_64/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1~armv8a32" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1~armv8a32" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -77,10 +77,10 @@
     <platform>linux</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>679606</size><path>inputstream.sabr+linux/inputstream.sabr-21.1.1~armv8a32.zip</path></extension>
+  <size>679610</size><path>inputstream.sabr+linux/inputstream.sabr-21.1.1+cp1~armv8a32.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -93,10 +93,10 @@
     <platform>linux-aarch64</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>774217</size><path>inputstream.sabr+linux-aarch64/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>774222</size><path>inputstream.sabr+linux-aarch64/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -109,10 +109,10 @@
     <platform>linux-armv7</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>679606</size><path>inputstream.sabr+linux-armv7/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>679611</size><path>inputstream.sabr+linux-armv7/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -125,10 +125,10 @@
     <platform>linux-x86_64</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>808546</size><path>inputstream.sabr+linux-x86_64/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>808551</size><path>inputstream.sabr+linux-x86_64/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -141,10 +141,10 @@
     <platform>osx-x86_64</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>1324139</size><path>inputstream.sabr+osx-x86_64/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>1324144</size><path>inputstream.sabr+osx-x86_64/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -157,10 +157,10 @@
     <platform>windows-i686</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>535649</size><path>inputstream.sabr+windows-i686/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>535654</size><path>inputstream.sabr+windows-i686/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="inputstream.sabr" version="21.1.1" name="InputStream SABR" provider-name="anxdpanic">
+<addon id="inputstream.sabr" version="21.1.1+cp1" name="InputStream SABR" provider-name="anxdpanic">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.0" version="2.0.2" />
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.5" />
@@ -173,13 +173,14 @@
     <platform>windows-x86_64</platform>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/anxdpanic/inputstream.SABR</source>
-  <size>661106</size><path>inputstream.sabr+windows-x86_64/inputstream.sabr-21.1.1.zip</path></extension>
+  <size>661109</size><path>inputstream.sabr+windows-x86_64/inputstream.sabr-21.1.1+cp1.zip</path></extension>
 </addon>
 
-<addon id="plugin.video.youtube" name="YouTube" version="8.0.0~beta17" provider-name="anxdpanic">
+<addon id="plugin.video.youtube" name="YouTube" version="8.0.0~beta17+cp1" provider-name="anxdpanic">
     <requires>
         <import addon="xbmc.python" version="3.0.1" />
         <import addon="inputstream.adaptive" version="20.3.14" />
+        <import addon="inputstream.ffmpegdirect" version="20.5.0" />
         <import addon="script.module.pyqrcode" version="1.2.1" />
     </requires>
     <extension point="xbmc.python.pluginsource" library="default.py">
@@ -211,7 +212,7 @@
             <screenshot>resources/screenshots/screenshot-05.jpg</screenshot>
         </assets>
         <reuselanguageinvoker>true</reuselanguageinvoker>
-    <size>843637</size><path>plugin.video.youtube/plugin.video.youtube-8.0.0~beta17.zip</path></extension>
+    <size>847307</size><path>plugin.video.youtube/plugin.video.youtube-8.0.0~beta17+cp1.zip</path></extension>
 </addon>
 
 <addon id="repository.colonelpanic42" name="ColonelPanic42 Add-on Repository" version="1.0.0" provider-name="ColonelPanic-42">
