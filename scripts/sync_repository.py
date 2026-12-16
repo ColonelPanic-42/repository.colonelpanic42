@@ -14,6 +14,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -488,49 +489,77 @@ def _asset_platform(asset_name: str, metadata: AddonMetadata) -> str | None:
     return select_asset_platform(asset_name, platform, metadata)
 
 
+def release_tag_version(tag: str) -> str | None:
+    """Decode the add-on version from a release tag using the controlled fork convention.
+
+    Git refs cannot contain '~', so the add-on repositories encode prerelease separators such as
+    '~beta17' as '-beta17' in tags. The archive's addon.xml remains authoritative; this tag value is
+    only a selection hint and is verified after download.
+    """
+    if not tag.startswith('v') or len(tag) == 1:
+        return None
+    version = re.sub(r'-(alpha|beta|rc)(?=\d)', r'~\1', tag[1:])
+    try:
+        version_key(version)
+    except RepositorySyncError:
+        return None
+    return version
+
+
+def select_release_candidate(releases: Sequence[Release]) -> tuple[Release, str | None]:
+    """Choose the highest-version release, falling back to publication order for legacy tags."""
+    with_zips = [release for release in releases
+                 if not release.draft and _release_zip_assets(release)]
+    if not with_zips:
+        if any(not release.draft and release.assets for release in releases):
+            raise RepositorySyncError('release zip assets exist, but none could be used')
+        raise RepositorySyncError('no published releases with zip assets')
+
+    decoded = [(release, release_tag_version(release.tag)) for release in with_zips]
+    if any(version is None for _, version in decoded):
+        return sorted(with_zips, key=_release_sort_key, reverse=True)[0], None
+    return max(decoded, key=lambda item: (version_key(item[1] or ''), item[0].published_at))
+
+
 def download_latest_addons(client: ReleaseClient,
                            source: AddonSource,
                            download_dir: Path) -> tuple[DownloadedPackage, ...]:
-    candidates = [release for release in client.releases(source.repo) if not release.draft]
-    candidates.sort(key=_release_sort_key, reverse=True)
-    saw_zip = False
+    try:
+        release, expected_version = select_release_candidate(list(client.releases(source.repo)))
+    except RepositorySyncError as exc:
+        raise RepositorySyncError(f'{source.repo} has {exc}') from exc
 
-    for release in candidates:
-        assets = _release_zip_assets(release)
-        if not assets:
-            continue
-        saw_zip = True
-        downloaded = []
-        for asset in assets:
-            destination = download_dir / f'{source.repo.replace("/", "_")}-{release.tag}-{asset.name}'
-            client.download(asset.download_url, destination)
-            metadata = inspect_addon_zip(destination)
-            downloaded.append(DownloadedPackage(path=destination,
-                                                metadata=metadata,
-                                                platform=_asset_platform(asset.name, metadata)))
+    downloaded = []
+    for asset in _release_zip_assets(release):
+        destination = download_dir / f'{source.repo.replace("/", "_")}-{release.tag}-{asset.name}'
+        client.download(asset.download_url, destination)
+        metadata = inspect_addon_zip(destination)
+        downloaded.append(DownloadedPackage(path=destination,
+                                            metadata=metadata,
+                                            platform=_asset_platform(asset.name, metadata)))
 
-        first = downloaded[0].metadata
-        mismatched = [package.metadata.canonical_filename for package in downloaded
-                      if (package.metadata.addon_id, package.metadata.version) !=
-                      (first.addon_id, first.version)]
-        if mismatched:
-            names = ', '.join(sorted(mismatched))
-            raise RepositorySyncError(
-                f'{source.repo} release {release.tag} platform zips have mismatched metadata: {names}'
-            )
+    first = downloaded[0].metadata
+    mismatched = [package.metadata.canonical_filename for package in downloaded
+                  if (package.metadata.addon_id, package.metadata.version) !=
+                  (first.addon_id, first.version)]
+    if mismatched:
+        names = ', '.join(sorted(mismatched))
+        raise RepositorySyncError(
+            f'{source.repo} release {release.tag} platform zips have mismatched metadata: {names}'
+        )
 
-        platforms = [package.platform for package in downloaded]
-        if len(downloaded) > 1 and None in platforms:
-            raise RepositorySyncError(
-                f'{source.repo} release {release.tag} has ambiguous zip assets without platform suffixes'
-            )
-        if len(platforms) != len(set(platforms)):
-            raise RepositorySyncError(f'{source.repo} release {release.tag} has duplicate platform zips')
-        return tuple(sorted(downloaded, key=lambda package: (package.platform or '', package.path.name)))
-
-    if saw_zip:
-        raise RepositorySyncError(f'{source.repo} has release zip assets, but none could be used')
-    raise RepositorySyncError(f'{source.repo} has no published releases with zip assets')
+    platforms = [package.platform for package in downloaded]
+    if len(downloaded) > 1 and None in platforms:
+        raise RepositorySyncError(
+            f'{source.repo} release {release.tag} has ambiguous zip assets without platform suffixes'
+        )
+    if len(platforms) != len(set(platforms)):
+        raise RepositorySyncError(f'{source.repo} release {release.tag} has duplicate platform zips')
+    if expected_version is not None and first.version != expected_version:
+        raise RepositorySyncError(
+            f'{source.repo} release {release.tag} contains version {first.version}, expected {expected_version}'
+        )
+    return tuple(sorted(downloaded, key=lambda package: (package.platform or '', package.path.name)))
 
 
 def package_dir_name(addon_id: str, platform: str | None) -> str:
