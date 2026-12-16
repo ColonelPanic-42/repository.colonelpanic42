@@ -284,6 +284,32 @@ def test_download_latest_addons_scans_past_a_zero_abbreviated_high_tag(tmp_path)
     assert packages[0].metadata.version == '8.0.0~beta17'
 
 
+def corrupt_addon_xml_entry(path):
+    with zipfile.ZipFile(path) as archive:
+        info = archive.getinfo('plugin.test/addon.xml')
+        start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+    contents = bytearray(path.read_bytes())
+    contents[start + info.compress_size - 1] ^= 0xff
+    path.write_bytes(contents)
+
+
+def test_download_latest_addons_skips_a_corrupt_historical_zip(tmp_path):
+    valid = write_test_zip(tmp_path / 'valid.zip', version='2.0')
+    corrupt = write_test_zip(tmp_path / 'corrupt.zip', version='1.0')
+    corrupt_addon_xml_entry(corrupt)
+    client = FakeClient([
+        release('new', '2026-01-02T00:00:00Z', [('new.zip', 'https://example.test/new.zip')]),
+        release('old', '2026-01-01T00:00:00Z', [('old.zip', 'https://example.test/old.zip')]),
+    ], {'https://example.test/new.zip': valid.read_bytes(),
+        'https://example.test/old.zip': corrupt.read_bytes()})
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '2.0'
+    assert client.downloaded == ['https://example.test/new.zip', 'https://example.test/old.zip']
+
+
 def test_download_latest_addon_uses_newest_non_draft_release(tmp_path):
     valid = tmp_path / 'valid.zip'
     write_test_zip(valid, version='1.2.0')

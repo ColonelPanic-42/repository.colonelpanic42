@@ -320,6 +320,8 @@ def inspect_addon_zip(zip_path: Path) -> AddonMetadata:
             raw_xml = archive.read(addon_xml_name)
         except KeyError as exc:
             raise RepositorySyncError(f'zip is missing {addon_xml_name}: {zip_path}') from exc
+        except zipfile.BadZipFile as exc:
+            raise RepositorySyncError(f'addon.xml is corrupt in {zip_path}: {exc}') from exc
 
     try:
         addon_xml = raw_xml.decode('utf-8-sig')
