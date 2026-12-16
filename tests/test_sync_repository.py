@@ -142,6 +142,12 @@ def test_version_key_uses_kodi_tilde_ordering():
     assert beta < stable
     assert sync.version_key('8.0.0.beta15') > stable
     assert sync.version_key('21.1.1~armv8a32') < sync.version_key('21.1.1')
+    assert sync.version_key('8.0.0~beta15') < sync.version_key('8.0.0~beta15+cp1')
+    assert sync.version_key('8.0.0~beta15+cp1') < sync.version_key('8.0.0~beta16')
+    assert sync.version_key('8.0.0~beta15+cp1') < stable
+    assert sync.version_key('21.1.1') < sync.version_key('21.1.1+cp1')
+    assert sync.version_key('21.1.1+cp1') < sync.version_key('21.1.2')
+    assert sync.version_key('21.1.1+cp1~armv8a32') < sync.version_key('21.1.1+cp1')
     assert sync.version_key('1:21.1.1') > sync.version_key('21.1.1')
     assert sync.version_key('21.1.1-1') > sync.version_key('21.1.1')
 
@@ -193,6 +199,115 @@ def release(tag, published_at, assets=(), draft=False):
                         published_at=published_at,
                         draft=draft,
                         assets=tuple(sync.ReleaseAsset(name=name, download_url=url) for name, url in assets))
+
+
+def test_release_tag_version_decodes_controlled_prerelease_encoding():
+    assert sync.release_tag_version('v21.1.1+cp1') == '21.1.1+cp1'
+    assert sync.release_tag_version('v8.0.0-beta17+cp1') == '8.0.0~beta17+cp1'
+    assert sync.release_tag_version('v8.0.0-rc2') == '8.0.0~rc2'
+    assert sync.release_tag_version('new') is None
+
+
+def test_download_release_packages_never_reuses_paths_across_colliding_tags_and_assets(tmp_path):
+    first_payload = write_test_zip(tmp_path / 'first.zip', version='2.0').read_bytes()
+    second_payload = write_test_zip(tmp_path / 'second.zip', version='1.0').read_bytes()
+    first_release = release('v1', '2026-01-02T00:00:00Z', [('b-c.zip', 'https://example.test/first.zip')])
+    second_release = release('v1-b', '2026-01-01T00:00:00Z', [('c.zip', 'https://example.test/second.zip')])
+    client = FakeClient([], {'https://example.test/first.zip': first_payload,
+                             'https://example.test/second.zip': second_payload})
+    source = sync.AddonSource('owner/repo')
+
+    first = sync.download_release_packages(client, source, first_release, tmp_path / 'downloads')
+    second = sync.download_release_packages(client, source, second_release, tmp_path / 'downloads')
+
+    assert first[0].path != second[0].path
+    assert sync.inspect_addon_zip(first[0].path).version == '2.0'
+    assert sync.inspect_addon_zip(second[0].path).version == '1.0'
+
+
+def test_download_latest_addons_uses_highest_version_not_publication_order(tmp_path):
+    high = write_test_zip(tmp_path / 'high.zip', version='1.2.0+cp1')
+    low = write_test_zip(tmp_path / 'low.zip', version='1.2.0')
+    client = FakeClient([
+        release('v1.2.0', '2026-01-03T00:00:00Z', [('low.zip', 'https://example.test/low.zip')]),
+        release('v1.2.0+cp1', '2026-01-02T00:00:00Z', [('high.zip', 'https://example.test/high.zip')]),
+    ], {'https://example.test/high.zip': high.read_bytes(),
+        'https://example.test/low.zip': low.read_bytes()})
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '1.2.0+cp1'
+    assert client.downloaded == ['https://example.test/high.zip']
+
+
+def test_download_latest_addons_accepts_zero_abbreviated_legacy_numeric_tags(tmp_path):
+    payload = write_test_zip(tmp_path / 'release.zip', version='2.0.0').read_bytes()
+    client = FakeClient([
+        release('v2', '2026-01-02T00:00:00Z', [('release.zip', 'https://example.test/release.zip')])
+    ], {'https://example.test/release.zip': payload})
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '2.0.0'
+
+
+def test_download_latest_addons_rescans_when_a_controlled_tag_version_mismatches(tmp_path):
+    beta = write_test_zip(tmp_path / 'beta.zip', version='8.0.0~beta17')
+    stable = write_test_zip(tmp_path / 'stable.zip', version='8.0.1')
+    client = FakeClient([
+        release('v8.0.0', '2026-01-03T00:00:00Z', [('stable.zip', 'https://example.test/stable.zip')]),
+        release('v8.0.0-beta17', '2026-01-02T00:00:00Z', [('beta.zip', 'https://example.test/beta.zip')]),
+    ], {'https://example.test/beta.zip': beta.read_bytes(),
+        'https://example.test/stable.zip': stable.read_bytes()})
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '8.0.1'
+    assert client.downloaded == ['https://example.test/stable.zip', 'https://example.test/beta.zip']
+
+
+def test_download_latest_addons_scans_past_a_zero_abbreviated_high_tag(tmp_path):
+    beta = write_test_zip(tmp_path / 'beta.zip', version='8.0.0~beta17')
+    abbreviated = write_test_zip(tmp_path / 'abbreviated.zip', version='8.0')
+    client = FakeClient([
+        release('v8.0.0', '2026-01-03T00:00:00Z', [('abbreviated.zip', 'https://example.test/abbreviated.zip')]),
+        release('v8.0.0-beta17', '2026-01-02T00:00:00Z', [('beta.zip', 'https://example.test/beta.zip')]),
+    ], {'https://example.test/beta.zip': beta.read_bytes(),
+        'https://example.test/abbreviated.zip': abbreviated.read_bytes()})
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '8.0.0~beta17'
+
+
+def corrupt_addon_xml_entry(path):
+    with zipfile.ZipFile(path) as archive:
+        info = archive.getinfo('plugin.test/addon.xml')
+        start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+    contents = bytearray(path.read_bytes())
+    contents[start + info.compress_size - 1] ^= 0xff
+    path.write_bytes(contents)
+
+
+def test_download_latest_addons_skips_a_corrupt_historical_zip(tmp_path):
+    valid = write_test_zip(tmp_path / 'valid.zip', version='2.0')
+    corrupt = write_test_zip(tmp_path / 'corrupt.zip', version='1.0')
+    corrupt_addon_xml_entry(corrupt)
+    client = FakeClient([
+        release('new', '2026-01-02T00:00:00Z', [('new.zip', 'https://example.test/new.zip')]),
+        release('old', '2026-01-01T00:00:00Z', [('old.zip', 'https://example.test/old.zip')]),
+    ], {'https://example.test/new.zip': valid.read_bytes(),
+        'https://example.test/old.zip': corrupt.read_bytes()})
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert len(packages) == 1
+    assert packages[0].metadata.version == '2.0'
+    assert client.downloaded == ['https://example.test/new.zip', 'https://example.test/old.zip']
 
 
 def test_download_latest_addon_uses_newest_non_draft_release(tmp_path):
@@ -519,7 +634,7 @@ def test_sync_repository_builds_repository_package_and_downloads_external_addon(
     external = write_test_zip(tmp_path / 'external.zip', addon_id='plugin.external', version='2.0.0')
     config = valid_registry(tmp_path)
     client = FakeClient([
-        release('v2', '2026-01-02T00:00:00Z', [('external.zip', 'https://example.test/external.zip')])
+        release('v2.0.0', '2026-01-02T00:00:00Z', [('external.zip', 'https://example.test/external.zip')])
     ], {'https://example.test/external.zip': external.read_bytes()})
 
     messages = sync.sync_repository(config_path=config,
