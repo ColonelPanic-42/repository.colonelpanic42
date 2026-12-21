@@ -378,6 +378,37 @@ def test_download_latest_addons_accepts_platform_specific_assets_and_aliases(tmp
     assert len(client.downloaded) == 2
 
 
+def test_download_latest_addons_skips_webos_assets_before_platform_selection(tmp_path):
+    linux = platform_zip(tmp_path / 'linux.zip', platform='linux')
+    webos = platform_zip(tmp_path / 'webos.zip', platform='linux')
+    assets = [
+        ('inputstream.test-21.1.1-linux-armhf.zip', 'https://example.test/linux.zip'),
+        ('inputstream.test-21.1.1-webos-armv7.zip', 'https://example.test/webos.zip'),
+    ]
+    client = FakeClient([release('v21.1.1', '2026-01-02T00:00:00Z', assets)], {
+        'https://example.test/linux.zip': linux.read_bytes(),
+        'https://example.test/webos.zip': webos.read_bytes(),
+    })
+
+    packages = sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+
+    assert [package.platform for package in packages] == ['linux-armv7']
+    assert client.downloaded == ['https://example.test/linux.zip']
+
+
+def test_download_latest_addons_rejects_webos_only_releases_as_unusable(tmp_path):
+    webos = platform_zip(tmp_path / 'webos.zip', platform='linux')
+    client = FakeClient([
+        release('v21.1.1', '2026-01-02T00:00:00Z', [
+            ('inputstream.test-21.1.1-webos-armv7.zip', 'https://example.test/webos.zip')
+        ])
+    ], {'https://example.test/webos.zip': webos.read_bytes()})
+
+    with pytest.raises(sync.RepositorySyncError, match='none could be used'):
+        sync.download_latest_addons(client, sync.AddonSource('owner/repo'), tmp_path / 'downloads')
+    assert client.downloaded == []
+
+
 def test_download_latest_addons_rejects_duplicate_aliased_platforms(tmp_path):
     payload = platform_zip(tmp_path / 'windows.zip', platform='windows').read_bytes()
     assets = [
