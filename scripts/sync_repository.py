@@ -379,9 +379,24 @@ def _release_sort_key(release: Release) -> str:
     return release.published_at
 
 
-def _release_zip_assets(release: Release) -> tuple[ReleaseAsset, ...]:
-    return tuple(asset for asset in release.assets
-                 if asset.name.lower().endswith('.zip') and not asset.name.lower().endswith('-debug.zip'))
+def _release_zip_assets(release: Release, announce_skips: bool = False) -> tuple[ReleaseAsset, ...]:
+    usable = []
+    unsupported_webos = []
+    for asset in release.assets:
+        name = asset.name.lower()
+        if not name.endswith('.zip') or name.endswith('-debug.zip'):
+            continue
+        # webOS uses Kodi's TARGET_LINUX platform tags, so repository clients cannot distinguish it
+        # from ordinary linux-armv7. Publishing these artifacts as linux-armv7 would send
+        # webOS-specific binaries to ordinary Linux clients.
+        if re.search(r'-webos(?:-[^/]+)?\.zip$', name):
+            unsupported_webos.append(asset.name)
+            continue
+        usable.append(asset)
+    if unsupported_webos and announce_skips:
+        print(f'{release.tag}: skipping webOS assets that Kodi cannot select distinctly: '
+              f"{', '.join(sorted(unsupported_webos))}")
+    return tuple(usable)
 
 
 def metadata_platforms(metadata: AddonMetadata) -> tuple[str, ...]:
@@ -526,7 +541,7 @@ def download_release_packages(client: ReleaseClient,
     downloaded = []
     download_dir.mkdir(parents=True, exist_ok=True)
     release_dir = Path(tempfile.mkdtemp(prefix='release-', dir=download_dir))
-    for index, asset in enumerate(_release_zip_assets(release)):
+    for index, asset in enumerate(_release_zip_assets(release, announce_skips=True)):
         destination = release_dir / f'asset-{index}.zip'
         client.download(asset.download_url, destination)
         metadata = inspect_addon_zip(destination)
